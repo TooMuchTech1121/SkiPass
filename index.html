@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Ski Pass System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<script src="https://unpkg.com/quagga@0.12.1/dist/quagga.min.js"></script>
+
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: black;
+    color: white;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    height: 100%;
+  }
+
+  .screen {
+    display: none;
+    height: 100vh;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+
+  .active {
+    display: flex;
+    flex-direction: column;
+  }
+
+  h1 {
+    text-align: center;
+    margin-bottom: 40px;
+  }
+
+  button {
+    width: 100%;
+    padding: 18px;
+    font-size: 20px;
+    border-radius: 14px;
+    border: none;
+    margin-bottom: 16px;
+    background: #2563eb;
+    color: white;
+  }
+
+  button.secondary {
+    background: #333;
+  }
+
+  button:active {
+    opacity: 0.8;
+  }
+
+  select {
+    width: 100%;
+    padding: 16px;
+    font-size: 18px;
+    border-radius: 12px;
+    border: none;
+    margin-bottom: 16px;
+  }
+
+  video, canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .camera {
+    flex: 1;
+    position: relative;
+  }
+
+  .result {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    font-size: 42px;
+    font-weight: bold;
+    text-align: center;
+  }
+
+  .accepted { background: #0a8f3c; }
+  .denied { background: #b00020; }
+  .retry { background: #111; }
+</style>
+</head>
+
+<body>
+
+<!-- START SCREEN -->
+<div class="screen active" id="startScreen">
+  <h1>🎿 Ski Pass</h1>
+  <button onclick="goToScan()">Scan Pass</button>
+  <button onclick="goToEdit()">Edit Pass</button>
+</div>
+
+<!-- SCAN SCREEN -->
+<div class="screen" id="scanScreen">
+  <div class="camera">
+    <video id="scanVideo" autoplay playsinline></video>
+    <canvas id="scanCanvas" hidden></canvas>
+  </div>
+  <button onclick="takeScanPicture()">Take Picture</button>
+  <button class="secondary" onclick="goHome()">Back</button>
+</div>
+
+<!-- RESULT SCREEN -->
+<div class="screen" id="resultScreen">
+  <div class="result" id="resultBox">
+    <div id="resultText"></div>
+  </div>
+  <button onclick="restartScan()">Scan Again</button>
+  <button class="secondary" onclick="goHome()">Home</button>
+</div>
+
+<!-- EDIT SCREEN -->
+<div class="screen" id="editScreen">
+  <h1>Edit Pass</h1>
+
+  <div class="camera">
+    <video id="editVideo" autoplay playsinline></video>
+    <canvas id="editCanvas" hidden></canvas>
+  </div>
+
+  <button onclick="takeEditPicture()">Take Picture</button>
+
+  <select id="statusInput">
+    <option value="accepted">Accepted</option>
+    <option value="denied">Denied</option>
+  </select>
+
+  <button onclick="saveEditedPass()">Save</button>
+  <button class="secondary" onclick="goHome()">Back</button>
+</div>
+
+<script>
+let scannedEditCode = null;
+
+// Screen switching
+function show(screen) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  screen.classList.add("active");
+}
+
+function goHome() {
+  stopAllCameras();
+  show(startScreen);
+}
+
+function goToScan() {
+  show(scanScreen);
+  startCamera(scanVideo);
+}
+
+function goToEdit() {
+  scannedEditCode = null;
+  show(editScreen);
+  startCamera(editVideo);
+}
+
+// Storage
+function getCards() {
+  return JSON.parse(localStorage.getItem("cards") || "{}");
+}
+
+function saveCards(cards) {
+  localStorage.setItem("cards", JSON.stringify(cards));
+}
+
+// Camera helpers
+async function startCamera(videoEl) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: "environment" }
+  });
+  videoEl.srcObject = stream;
+}
+
+function stopAllCameras() {
+  document.querySelectorAll("video").forEach(v => {
+    if (v.srcObject) {
+      v.srcObject.getTracks().forEach(t => t.stop());
+      v.srcObject = null;
+    }
+  });
+}
+
+// SCAN PASS
+function takeScanPicture() {
+  scanCanvas.width = scanVideo.videoWidth;
+  scanCanvas.height = scanVideo.videoHeight;
+  scanCanvas.getContext("2d").drawImage(scanVideo, 0, 0);
+
+  Quagga.decodeSingle({
+    src: scanCanvas.toDataURL(),
+    decoder: { readers: ["code_39_reader"] },
+    locate: true
+  }, res => {
+    stopAllCameras();
+    show(resultScreen);
+
+    if (!res || !res.codeResult) {
+      resultBox.className = "result retry";
+      resultText.textContent = "SCAN AGAIN";
+      return;
+    }
+
+    const code = res.codeResult.code.toUpperCase();
+    const cards = getCards();
+
+    if (cards[code] === "accepted") {
+      resultBox.className = "result accepted";
+      resultText.textContent = "ACCEPTED ✅";
+    } else {
+      resultBox.className = "result denied";
+      resultText.textContent = "DENIED ❌";
+    }
+  });
+}
+
+function restartScan() {
+  show(scanScreen);
+  startCamera(scanVideo);
+}
+
+// EDIT PASS
+function takeEditPicture() {
+  editCanvas.width = editVideo.videoWidth;
+  editCanvas.height = editVideo.videoHeight;
+  editCanvas.getContext("2d").drawImage(editVideo, 0, 0);
+
+  Quagga.decodeSingle({
+    src: editCanvas.toDataURL(),
+    decoder: { readers: ["code_39_reader"] },
+    locate: true
+  }, res => {
+    if (!res || !res.codeResult) {
+      alert("Barcode not recognized. Try again.");
+      return;
+    }
+
+    scannedEditCode = res.codeResult.code.toUpperCase();
+    alert("Scanned: " + scannedEditCode);
+  });
+}
+
+function saveEditedPass() {
+  if (!scannedEditCode) {
+    alert("Scan a pass first");
+    return;
+  }
+
+  const cards = getCards();
+  cards[scannedEditCode] = statusInput.value;
+  saveCards(cards);
+
+  alert("Pass updated");
+}
+</script>
+
+</body>
+</html>
